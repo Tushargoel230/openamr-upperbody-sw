@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
 """Simulator joint dynamics in the expanded URDF: present in the simulated model, absent from the real profile. Expansion only.
 
-  gazebo           <dynamics damping friction> on all 16 controlled arm and gripper joints (and on the two mimic followers),
-                   with the values of config/sim_dynamics/openarm_v2.yaml
+  gazebo           <dynamics damping friction> on the 14 arm joints, with the values of config/sim_dynamics/openarm_v2.yaml;
+                   none on the 2 gripper joints and the 2 mimic followers (#101: with the finger damping of 0.6 neither
+                   gripper moves on DART at max_effort 5.0)
   real             none on any OpenArm joint, and the expansion is the same text whatever sim_dynamics is asked for
   mock             none by default; sim_dynamics:=on gives the MuJoCo-facing URDF with the same values
   nothing else     with the <dynamics> lines removed, an expansion with them equals the expansion without them, character for
@@ -20,9 +21,9 @@ import yaml
 from conftest import SHARE, expand, expand_xml
 
 PROFILE_FILE = os.path.join(SHARE, "config", "sim_dynamics", "openarm_v2.yaml")
-CONTROLLED = [f"openarm_{side}_joint{i}" for side in ("left", "right") for i in range(1, 8)] \
-    + [f"openarm_{side}_finger_joint1" for side in ("left", "right")]
-FOLLOWERS = [f"openarm_{side}_finger_joint2" for side in ("left", "right")]
+ARM = [f"openarm_{side}_joint{i}" for side in ("left", "right") for i in range(1, 8)]
+FINGERS = [f"openarm_{side}_finger_joint{i}" for side in ("left", "right") for i in (1, 2)]   # the controlled finger and its mimic follower
+CONTROLLED = ARM + [f"openarm_{side}_finger_joint1" for side in ("left", "right")]   # the 16 joints the profile lists as controlled
 OPENARM_DYNAMICS_LINE = re.compile(r'<dynamics damping="[^"]*" friction="[^"]*"/>')
 OVERLAY = "/opt/example/share/some_controllers_package/config/sim_overlay.yaml"          # paths the description never reads
 CONTROLLERS = "/opt/example/share/some_controllers_package/config/arm_controllers.yaml"
@@ -58,26 +59,34 @@ def without_openarm_dynamics(root_text, joints):
     return out, removed
 
 
-def test_sim_dynamics_gazebo_has_dynamics_on_all_16_arm_and_gripper_joints(profile):
+def test_sim_dynamics_gazebo_has_dynamics_on_the_14_arm_joints_and_none_on_the_fingers(profile):
     found = openarm_dynamics(expand(hardware_profile="gazebo"))
-    assert len(CONTROLLED) == 16
-    for name in CONTROLLED + FOLLOWERS:
+    assert len(ARM) == 14 and len(CONTROLLED) == 16 and len(FINGERS) == 4
+    for name in FINGERS:   # #101: reverting the finger exclusion in urdf/sim_dynamics.xacro makes this fail
+        assert found[name] == [], f"{name}: {len(found[name])} <dynamics> elements, expected none"
+    for name in ARM:
         assert len(found[name]) == 1, f"{name}: {len(found[name])} <dynamics> elements"
         element, entry = found[name][0], profile["joints"][name]
         assert set(element.attrib) == {"damping", "friction"}, name
         assert float(element.get("damping")) == entry["damping"]["value"], name
         assert float(element.get("friction")) == entry["friction"]["value"], name
-    assert sorted(n for n, elements in found.items() if elements) == sorted(CONTROLLED + FOLLOWERS), "a fixed joint got <dynamics>"
+    assert sorted(n for n, elements in found.items() if elements) == sorted(ARM), "a joint other than the 14 arm joints got <dynamics>"
 
 
 def test_sim_dynamics_the_arm_joints_are_damped_and_the_values_are_not_all_one_number(profile):
-    """Guards a profile or macro that degenerates to zeros or to one value for every joint."""
+    """Guards a profile or macro that degenerates to zeros or to one value for every joint. The profile still lists the 16 controlled
+    joints, and its distinctness bounds are the ones this test always had (3 damping and 4 friction values over the 16). The expansion
+    carries the 14 arm joints (#101), and each distinct value the profile gives them must reach it."""
+    controlled = {name: profile["joints"][name] for name in CONTROLLED}
+    assert len({e["damping"]["value"] for e in controlled.values()}) >= 3 and len({e["friction"]["value"] for e in controlled.values()}) >= 4
     found = openarm_dynamics(expand(hardware_profile="gazebo"))
-    damping = {name: float(found[name][0].get("damping")) for name in CONTROLLED}
-    friction = {name: float(found[name][0].get("friction")) for name in CONTROLLED}
+    damping = {name: float(found[name][0].get("damping")) for name in ARM}
+    friction = {name: float(found[name][0].get("friction")) for name in ARM}
     assert all(value > 0 for value in damping.values())
-    assert all(friction[f"openarm_{side}_joint{i}"] > 0 for side in ("left", "right") for i in range(1, 8))
-    assert len(set(damping.values())) >= 3 and len(set(friction.values())) >= 4
+    assert all(value > 0 for value in friction.values())
+    assert set(damping.values()) == {profile["joints"][name]["damping"]["value"] for name in ARM}
+    assert set(friction.values()) == {profile["joints"][name]["friction"]["value"] for name in ARM}
+    assert len(set(damping.values())) >= 2 and len(set(friction.values())) >= 3
 
 
 @pytest.mark.parametrize("sim_dynamics", [None, "auto", "off"])
@@ -104,7 +113,7 @@ def test_sim_dynamics_on_gives_the_mujoco_facing_urdf_with_the_same_values():
                                                                            dict(hardware_profile="gazebo")))
     assert {n: [e.attrib for e in elements] for n, elements in mujoco_facing.items()} == \
            {n: [e.attrib for e in elements] for n, elements in gazebo.items()}
-    assert all(len(mujoco_facing[name]) == 1 for name in CONTROLLED + FOLLOWERS)
+    assert all(len(mujoco_facing[name]) == 1 for name in ARM) and not any(mujoco_facing[name] for name in FINGERS)
 
 
 @pytest.mark.parametrize("with_dynamics, without", [
@@ -112,9 +121,9 @@ def test_sim_dynamics_on_gives_the_mujoco_facing_urdf_with_the_same_values():
     (dict(hardware_profile="mock", sim_dynamics="on"), dict(hardware_profile="mock")),
 ])
 def test_sim_dynamics_is_the_only_difference(with_dynamics, without):
-    """18 elements are added and nothing else moves: the limits, origins, axes, inertials and interfaces are the same characters."""
-    stripped, removed = without_openarm_dynamics(expand_xml(**with_dynamics), CONTROLLED + FOLLOWERS)
-    assert removed == 18
+    """14 elements are added (the arm joints; the fingers get none, #101) and nothing else moves: the limits, origins, axes, inertials and interfaces are the same characters."""
+    stripped, removed = without_openarm_dynamics(expand_xml(**with_dynamics), ARM)
+    assert removed == 14
     assert stripped == expand_xml(**without)
 
 

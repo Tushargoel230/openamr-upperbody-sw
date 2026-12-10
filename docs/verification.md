@@ -54,7 +54,7 @@ Four supporting tests, counted under `AUX` in the A6 and A7 reports (they have n
 | Test | Package | Asserts |
 |---|---|---|
 | `test_sim_dynamics_profile.py` | description (A6) | `config/sim_dynamics/openarm_v2.yaml` matches its schema; every value names a listed source and a place in it; every estimate has a method; every source is a full commit hash; the pins equal `upstream_pins.yaml`; the joints are exactly the model's movable OpenArm joints; the limit copies equal the URDF limits in every profile; upstream's `friction.yaml` is still empty at the pin |
-| `test_sim_dynamics_urdf.py` | description (A6) | `hardware_profile:=gazebo` has `<dynamics>` with the profile's values on all 16 controlled arm and gripper joints (and the two mimic followers); `real` has none and its text does not depend on `sim_dynamics`; `sim_dynamics:=on` with `real` is refused; with the 18 lines removed an expansion equals the one without them |
+| `test_sim_dynamics_urdf.py` | description (A6) | `hardware_profile:=gazebo` has `<dynamics>` with the profile's values on the 14 arm joints and none on the grippers and their mimic followers (#101); `real` has none and its text does not depend on `sim_dynamics`; `sim_dynamics:=on` with `real` is refused; with the 14 lines removed an expansion equals the one without them |
 | `test_sim_overlay_yaml.py` | control (A6) | the simulation overlay equals the profile (750 Hz, gripper `max_effort`), adds no controller, and `arm_controllers.yaml` is unchanged |
 | `test_sim_control_rate.py` | gazebo (A7) | the launch passes the overlay after the main file, and the world step makes the controllers update at 750 Hz (a 1 ms step gives 500 Hz) |
 

@@ -136,7 +136,7 @@ def test_the_launch_expands_the_simulated_model_without_the_simulator_dynamics_p
     def openarm_dynamics(root):
         return [j.getAttribute("name") for j in root.getElementsByTagName("joint")
                 if j.getAttribute("name").startswith("openarm_") and j.getElementsByTagName("dynamics")]
-    assert openarm_dynamics(off) == [] and len(openarm_dynamics(on)) == 18
+    assert openarm_dynamics(off) == [] and len(openarm_dynamics(on)) == 14   # the 14 arm joints; none on the fingers (#101)
     with open(os.path.join(description, "config", "sim_dynamics", "openarm_v2.yaml")) as f:
         profile = yaml.safe_load(f)
     with open(os.path.join(PACKAGE, "config", "sim_controllers.yaml")) as f:
