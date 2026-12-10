@@ -164,6 +164,7 @@ Source:
 - **Launch:** `sim.launch.py headless:=true base_plate:=bp000`, private `ROS_DOMAIN_ID` and `GZ_PARTITION`.
 - **Measurement:** scripts of this change, ground truth from `gz model`. Gazebo prints poses to 1 mm and 1 mrad, which limits T1's ground-truth heights.
 - **Evidence:** the session directories, kept with the P14 evidence (not committed).
+- **Checked against main `144950d` on 10 Dec 2026:** the table below is unchanged since `a3a93c6` and was not regenerated. Between the two commits, `git diff` shows no change in the description, control, gazebo, moveit or bringup packages other than a licence line in three `package.xml` files and a copyright year in `kinematics.yaml`, and the pins in `upstream_pins.yaml` are the same.
 
 | test | engine | metric | value |
 |---|---|---|---|
@@ -177,13 +178,14 @@ Source:
 | T3 | DART | sim / commanded turn, 90° / 180° | 0.8365 / 0.8890 |
 | T3 | DART | odometry / ground truth yaw, 90° / 180° | 1.080 / 1.033 |
 | T3 | DART | position drift of the model origin during the turn, 90° / 180° | 0.0066 / 0.0163 m |
+| T3 | DART | wheel track: the model's wheel joints sit at y +0.200 and −0.200 m (expanded URDF, platform-sw `8e7a454`) | 0.400 m. This is the model placeholder. The STEP gives 0.4012 m (#96, 7 Dec 2026, not confirmed yet). The lab robot's profile value is **0.46 m** (DRIVE-TRACK, Gate A unit measured 19 June 2026): a bench comparison for the lab robot uses 0.46 m, not the model's |
 | T4 | DART | max per-joint RMS \|ref − fb\|, home / hands_up / park (both arms) | 2.2e−13 / 0.0065 / 0.0065 rad |
 | T4 | DART | max \|ref − fb\|, home / hands_up / park (both arms) | 2.3e−13 / 0.0067 / 0.0066 rad |
 | T4 | DART | settle to 1e-3 rad after the trajectory end, hands_up / park (left; right) | 0.039 / 0.034 s; 0.045 / 0.029 s |
 | T4 | DART | smallest M07 margin at park (joint 4, both arms) | 0.1000 rad (datum 1e-3) |
 | T4 | DART | joint 4 effort vs model gravity torque, hands_up / park | 4.387 vs 4.393 / 0.413 vs 0.454 N·m |
 | T4 | DART | joint 1 effort vs model gravity torque, hands_up (left; right) | −4.230 vs −4.304; 4.230 vs 4.304 N·m |
-| T5 | DART | right and left finger_joint1 after open / half / closed | 0 (1.3e−14) for every command: neither gripper moves; open and half stalled (#101) |
+| T5 | DART | right and left finger_joint1 after open / half / closed | 0 (1.3e−14) for every command: neither gripper moves; open and half stalled (#101). Read again on main `144950d` on 10 Dec 2026: both still stall at 0. With #110 (`3daf034`) both reach ±0.4 rad. This row is re-taken for the reference after #110 merges |
 | T5 | Bullet-Featherstone | finger_joint1 after open / half / closed, left | 0.78540 / 0.39270 / 0.00000 rad |
 | T5 | Bullet-Featherstone | finger_joint1 after open / half / closed, right | −0.78540 / −0.39270 / 0.00000 rad |
 | T5 | Bullet-Featherstone | model jaw opening at the measured angle, open / half / closed (both hands) | 0.1395 / 0.0728 / 0.00008 m |
