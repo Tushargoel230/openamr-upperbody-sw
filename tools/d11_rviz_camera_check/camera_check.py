@@ -8,8 +8,8 @@ For each camera, against a running Build 1 scene (build1.launch.py, any profile 
      ray through K, in the camera's optical frame;
   3. carry the point into the Gazebo world with TF (base_footprint -> optical frame, robot_state_publisher) and the ground
      truth pose of base_footprint (/build1/ground_truth/odom, Gazebo's own pose of the robot);
-  4. spawn a small unlit sphere there (no collision, no shadow), wait for new images, and take the centroid of the pixels that
-     changed against the image before the spawn;
+  4. spawn a small unlit magenta sphere there (no collision, no shadow), wait for new images, and take the centroid of the pixels
+     that changed against the image before the spawn and have the sphere's colour;
   5. report the distance in pixels between the chosen pixel and the rendered centroid, and save an overlay.
 A point hidden behind the robot or outside the image is reported as such, never as an error of 0.
 
@@ -163,7 +163,9 @@ def main():
                          "create": [rc, text]}
                 try:
                     after = to_rgb(node.fresh_image(key, frames=4))
-                    changed = np.abs(after.astype(int) - before.astype(int)).max(axis=2) > CHANGED
+                    # changed AND the sphere's colour: other pixels can change between two frames (seen once on the head camera)
+                    changed = (np.abs(after.astype(int) - before.astype(int)).max(axis=2) > CHANGED) & \
+                              (after[..., 0] > 150) & (after[..., 1] < 90) & (after[..., 2] > 150)
                     ys, xs = np.nonzero(changed)
                     point["changed_pixels"] = int(len(xs))
                     if len(xs) < MIN_PIXELS:
