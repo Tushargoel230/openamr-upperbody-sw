@@ -3,7 +3,7 @@
 Status: **Proposed** (20 Nov 2026). Nothing here is accepted until the owners named in "Report" accept it. Scripts: [tools/sim2real/](../tools/sim2real/README.md).
 Bench window: the power-on of 30 Nov to 4 Dec 2026.
 
-**One plan for the bench.** The session plan for the bench day is [openAMRobot/openamrobot-ui#94](https://github.com/openAMRobot/openamrobot-ui/pull/94) (`docs/bench/bench-session-plan.md`). It controls the bench procedure, the scope and who may run what; this protocol's scripts are the tool for the base tests. T2 and T3 below are the base-only tests of the Release 1 unit (no lift, no arms) and are cross-referenced to #94 in "T2 and T3 against the bench session plan". Where the two disagree on the bench procedure, #94 and the bench pack it names win; the scripts and the bands are this document's.
+**One plan for the bench.** The session plan for the bench day is [openAMRobot/openamrobot-ui#94](https://github.com/openAMRobot/openamrobot-ui/pull/94) (`docs/bench/bench-session-plan.md`). It controls the bench procedure, the scope and who may run what; this protocol's scripts are the tool for the base tests. T2 and T3 below are the base-only tests of the Release 1 unit (the base alone) and are cross-referenced to #94 in "T2 and T3 against the bench session plan". Where the two disagree on the bench procedure, #94 and the bench pack it names win; the scripts and the bands are this document's.
 
 ## 1. Purpose and evidence class
 
@@ -38,6 +38,21 @@ In this order, before the first motion of the day:
    - With `--target robot`, they ask the operator to type `yes` before **every** motion; anything else aborts.
    - On Ctrl+C they cancel their action goals and publish a zero Twist (`common.StopGuard`, `rosio.Io.cancel_all` / `zero_twist`).
    - `--dry-run` sends nothing and logs every intended send to `sent.jsonl` (tested: `tools/sim2real/tests/test_dry_run.py`).
+
+### 2a. Check PB-NAV-01: exactly one node publishes `/cmd_vel` in the simulated bringup
+
+Asked for by the platform-sw code owners (12 Dec 2026). The command-interface claim of section 3 (the robot's base input is the manual input of `twist_mux`, and `/cmd_vel` is the last topic of the platform stack, published by the collision monitor only) holds only if nothing else publishes `/cmd_vel`. This check makes it testable. The playbook text of PB-NAV-01 was not available to the author; the definition below is the one in the request ("exactly one node publishes /cmd_vel in the simulated bringup").
+
+- **Setup:** the simulated bringup with Nav2 on, settled (the Build 1 scene: `ros2 launch openamrobot_build1_scene build1.launch.py profile:=fast headless:=true nav2:=true`; wait until the scene is ready and 60 s more).
+- **Command:**
+  ```bash
+  ros2 topic info /cmd_vel -v
+  python3 tools/sim2real/check_cmd_vel_publishers.py --window-s 20 --period-s 3 --expect-node /collision_monitor --out pbnav01.json
+  ```
+  The script runs `ros2 topic info /cmd_vel -v` once every `--period-s` for `--window-s`, so a publisher that comes and goes is seen. It changes nothing and sends nothing.
+- **Pass condition:** in **every** sample the publisher count is exactly 1 and, with `--expect-node`, that publisher's full node name is the expected one (`/collision_monitor`: the design in `openamrobot_nav2/launch/navigation_launch.py` remaps every other source onto `cmd_vel_nav`, `cmd_vel_dock`, `cmd_vel_joy`, `cmd_vel_gated`). Exit 0 PASS, 1 FAIL (zero, two or more publishers, or the wrong node), 2 the topic info could not be read; never a pass.
+- **If it fails:** more than one publisher is a finding for the platform-sw code owners. This protocol does not fix it and the scripts do not work around it.
+- **The robot:** the same command applies on the robot; the expected node is confirmed on the bench.
 
 ## 3. Interfaces
 
