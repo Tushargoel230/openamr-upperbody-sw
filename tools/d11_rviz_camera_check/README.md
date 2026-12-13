@@ -14,7 +14,17 @@ ros2 launch openamrobot_build1_scene build1.launch.py profile:=fast            #
 rviz2 -d tools/d11_rviz_camera_check/rc2_combined.rviz --ros-args -p use_sim_time:=true
 ```
 
-The launch argument `rviz:=true` still opens `rviz/build1.rviz` (owner: the Build 1 scene). That file and the launch are unchanged here.
+The launch argument `rviz:=true` of the scene still opens `rviz/build1.rviz` (owner: the Build 1 scene). That file and the scene's launch are unchanged here.
+
+To choose the configuration, start the scene with `rviz:=false` and RViz with the wrapper in this folder. `rviz_config` defaults to `build1` (Build 1's own file, the same parameters as `rviz:=true`); the combined configuration is opt-in:
+
+```bash
+ros2 launch openamrobot_build1_scene build1.launch.py profile:=fast rviz:=false nav2:=false
+ros2 launch tools/d11_rviz_camera_check/launch/d11_rviz.launch.py                      # build1.rviz, as today
+ros2 launch tools/d11_rviz_camera_check/launch/d11_rviz.launch.py rviz_config:=combined # rc2_combined.rviz, off by default
+```
+
+Make it the default only after the owner of `build1.launch.py` and `build1.rviz` decides to; this folder does not change them.
 
 How it differs from `build1.rviz`, for the defects in #143:
 - **Fixed frame `odom`.** With `nav2:=false` the TF tree has one root, `odom`, and `map` does not exist (defect 3). The navigation displays stay in `build1.rviz`.
