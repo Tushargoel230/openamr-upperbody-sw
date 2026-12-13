@@ -39,8 +39,8 @@ write it on the command line (protocol, table "Interfaces"):
 ```bash
 python3 tools/sim2real/t4_arm_tracking.py  --target robot --operator <name> --session-root sessions/robot
 python3 tools/sim2real/t1_lift.py          --target robot --operator <name> --lift-state-topic <topic|none> --session-root sessions/robot
-python3 tools/sim2real/t2_base_straight.py --target robot --operator <name> --cmd-vel-topic <topic> --odom-topic <topic> --session-root sessions/robot
-python3 tools/sim2real/t3_base_rotate.py   --target robot --operator <name> --cmd-vel-topic <topic> --odom-topic <topic> --session-root sessions/robot
+python3 tools/sim2real/t2_base_straight.py --target robot --operator <name> --cmd-vel-topic <twist_mux manual input> --odom-topic <EKF odom> --odom-unfiltered-topic <wheel odom> [--base-only] --session-root sessions/robot
+python3 tools/sim2real/t3_base_rotate.py   --target robot --operator <name> --cmd-vel-topic <twist_mux manual input> --odom-topic <EKF odom> --odom-unfiltered-topic <wheel odom> [--base-only] --session-root sessions/robot
 python3 tools/sim2real/t5_gripper.py       --target robot --operator <name> --session-root sessions/robot
 python3 tools/sim2real/t5_gripper.py       --target robot --operator <name> --fractions 1,0.75,0.5,0.25,0 --session-root sessions/robot   # the #79 table
 ```
@@ -48,6 +48,12 @@ python3 tools/sim2real/t5_gripper.py       --target robot --operator <name> --fr
 Run each one with `--dry-run` first: it prints the session directory, and `sent.jsonl` in it lists every goal and Twist it would have sent.
 `t1_lift.py --target robot` sends nothing at all: the operator moves the lift through the authoritative lift controller and presses Enter at the
 start and end of each move.
+
+Base tests on the robot:
+- `--cmd-vel-topic` is the manual input of `twist_mux` (proposed by the platform-sw code owners: `cmd_vel_joy`; the bench confirms it). **A topic named `cmd_vel` is refused**: on the robot `/cmd_vel` is the last topic, after the stop gate, the velocity smoother and the collision monitor.
+- `--odom-topic` is the EKF output (`/odom`) and `--odom-unfiltered-topic` the wheel odometry (`/odom/unfiltered`); both are recorded (`odom.csv`, `odom_unfiltered.csv`); neither is a reference.
+- `--base-only` is for a unit without arms (the Release 1 base): the park check is replaced by a check that `/joint_states` shows no arm joint, and the script refuses if one appears. Not allowed with `--target sim`.
+- T2 is forward only (`--legs 2`, 1.0 m each): reverse is clamped to zero by the velocity smoother (D-19).
 
 Copy `templates/*.csv` into a `manual/` directory for the session and fill them in at the bench.
 

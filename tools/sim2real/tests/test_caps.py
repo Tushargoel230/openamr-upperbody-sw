@@ -94,3 +94,51 @@ def test_gravity_torque_of_a_point_mass_on_a_horizontal_link():
     tau = common.gravity_torques(joints, links, {"j": 0.0}, "w", ["j"])["j"]
     # mass 2 kg at 0.5 m along x, axis +y: gravity's torque about +y is +2*9.80665*0.5, so the joint must supply minus that
     assert tau == pytest.approx(-2 * 9.80665 * 0.5)
+
+
+# ---- review of #103 by the platform-sw code owners (11 Dec 2026): base topic, forward-only T2, base-only mode ----
+import pytest as _pytest
+
+
+def _base_parser():
+    p = common.base_parser("x", robot_required=[("--cmd-vel-topic", "t"), ("--odom-topic", "o"), ("--odom-unfiltered-topic", "u")])
+    common.add_base_only(p)
+    return p
+
+
+ROBOT = ["--target", "robot", "--operator", "op", "--odom-topic", "/odom", "--odom-unfiltered-topic", "/odom/unfiltered"]
+
+
+@_pytest.mark.parametrize("topic", ["/cmd_vel", "cmd_vel", "/cmd_vel/", "/robot1/cmd_vel"])
+def test_the_robot_refuses_the_final_cmd_vel(topic, capsys):
+    with _pytest.raises(SystemExit):
+        common.parse(_base_parser(), ROBOT + ["--cmd-vel-topic", topic])
+    err = capsys.readouterr().err
+    assert "last topic" in err and common.ROBOT_PROPOSED_BASE_INPUT in err
+
+
+@_pytest.mark.parametrize("topic", ["/cmd_vel_joy", "/cmd_vel_smoothed"])
+def test_the_robot_accepts_other_base_inputs(topic):
+    assert common.parse(_base_parser(), ROBOT + ["--cmd-vel-topic", topic]).cmd_vel_topic == topic
+
+
+def test_sim_keeps_cmd_vel_and_robot_needs_both_odometry_topics(capsys):
+    assert common.parse(_base_parser(), ["--target", "sim"]).cmd_vel_topic is None   # the script then uses common.SIM_CMD_VEL
+    assert common.SIM_CMD_VEL == "/cmd_vel"
+    with _pytest.raises(SystemExit):
+        common.parse(_base_parser(), ["--target", "robot", "--operator", "op", "--cmd-vel-topic", "/cmd_vel_joy", "--odom-topic", "/odom"])
+    assert "--odom-unfiltered-topic" in capsys.readouterr().err
+
+
+def test_base_only_is_refused_in_sim():
+    with _pytest.raises(SystemExit):
+        common.parse(_base_parser(), ["--target", "sim", "--base-only"])
+    assert common.parse(_base_parser(), ROBOT + ["--cmd-vel-topic", "/cmd_vel_joy", "--base-only"]).base_only is True
+
+
+def test_t2_legs_are_forward_only():
+    import t2_base_straight
+    plan = t2_base_straight.legs_plan(2)
+    assert [n for n, _ in plan] == ["forward_1", "forward_2"] and all(sign > 0 for _, sign in plan)
+    with _pytest.raises(ValueError):
+        t2_base_straight.legs_plan(0)

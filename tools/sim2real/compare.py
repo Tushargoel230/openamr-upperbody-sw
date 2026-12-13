@@ -84,6 +84,9 @@ def read_manual(manual_dir, lift_speed_mps):
             o = _f(r, "odom_m")
             if math.isfinite(o):
                 out[f"T2_bench_{r['leg']}_odom_over_real"] = (o / abs(d) if d else math.nan, "1", files["t2_base_straight"])
+            ou = _f(r, "odom_unfiltered_m") if "odom_unfiltered_m" in r else math.nan
+            if math.isfinite(ou):
+                out[f"T2_bench_{r['leg']}_odom_unfiltered_over_real"] = (ou / abs(d) if d else math.nan, "1", files["t2_base_straight"])
     if os.path.isfile(files["t3_base_rotate"]):
         for r in _rows(files["t3_base_rotate"]):
             deg = _f(r, "angle_deg")

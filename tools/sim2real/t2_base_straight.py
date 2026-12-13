@@ -1,15 +1,26 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""T2 base straight: 1.0 m forward and 1.0 m back at 0.2 m/s, both arms in park (AD-30). docs/sim_to_real_protocol.md, T2.
+"""T2 base straight: two legs of 1.0 m FORWARD at 0.2 m/s, both arms in park (AD-30), or --base-only on a unit without arms.
+docs/sim_to_real_protocol.md, T2.
 
-Commanded: a capped Twist on the base's velocity topic for distance / speed seconds of the node's clock, then zero.
-Recorded: odometry (never the reference), and in sim Gazebo ground truth of the model (`gz model -m openamrobot -p`) before and after
+Forward only: through the robot's gated path reverse is clamped to zero in the velocity smoother (D-19), so a "1.0 m back" leg does not move
+(platform-sw review of #103, point 2).
+Commanded: a capped Twist on the base's velocity topic for distance / speed seconds of the node's clock, then zero. On the robot the topic is
+the manual input of twist_mux, never the final /cmd_vel (common.refused_robot_base_topic).
+Recorded: odometry /odom and /odom/unfiltered (never the reference), and in sim Gazebo ground truth of the model (`gz model -m openamrobot -p`) before and after
 each leg. On the bench the reference is tape between floor marks at the front face centre of base_link's collision box
 (templates/t2_base_straight_manual.csv).
 """
 import math
 
 import common
+
+
+def legs_plan(n_legs):
+    """[(leg name, sign)]: forward legs only. Reverse is clamped to zero by the robot's velocity smoother (D-19)."""
+    if n_legs < 1:
+        raise ValueError("--legs must be at least 1")
+    return [(f"forward_{i + 1}", 1.0) for i in range(n_legs)]
 
 
 def leg_metrics(prefix, gt0, gt1, commanded_m, odom0, odom1):
@@ -28,8 +39,12 @@ def leg_metrics(prefix, gt0, gt1, commanded_m, odom0, odom1):
 
 
 def main(argv=None):
-    p = common.base_parser(__doc__, robot_required=[("--cmd-vel-topic", "geometry_msgs/Twist topic of the base."),
-                                                   ("--odom-topic", "nav_msgs/Odometry topic of the base (recorded, not a reference).")])
+    p = common.base_parser(__doc__, robot_required=[("--cmd-vel-topic", "geometry_msgs/Twist input of the base: the manual input of twist_mux (proposed: "
+                                                    f"{common.ROBOT_PROPOSED_BASE_INPUT}), never /cmd_vel."),
+                                                   ("--odom-topic", "nav_msgs/Odometry, the EKF output (/odom; recorded, not a reference)."),
+                                                   ("--odom-unfiltered-topic", "nav_msgs/Odometry, the wheel odometry (/odom/unfiltered; recorded, not a reference).")])
+    common.add_base_only(p)
+    p.add_argument("--legs", type=int, default=2, help="number of forward legs")
     p.add_argument("--distance", type=float, default=1.0)
     p.add_argument("--speed", type=float, default=0.2)
     p.add_argument("--pause-s", type=float, default=2.0)
@@ -41,18 +56,20 @@ def main(argv=None):
     cmd_topic = a.cmd_vel_topic or common.SIM_CMD_VEL
     odom_topic = a.odom_topic or common.SIM_ODOM
     io.record_odom(odom_topic)
+    if a.odom_unfiltered_topic:
+        io.record_odom(a.odom_unfiltered_topic, unfiltered=True)
     pub = io.twist_publisher(cmd_topic)
     metrics, legs = [], []
     try:
-        io.wait_for_joint_states(rosio.arm_joints("left") + rosio.arm_joints("right"), 60)
-        ok, wj, err = rosio.park_check(io)
-        s.write_meta(park_check={"ok": ok, "worst_joint": wj, "error_rad": err}, cmd_vel_topic=cmd_topic, odom_topic=odom_topic)
+        meta, ok, wj, err = rosio.base_preflight(io, a.base_only)
+        s.write_meta(park_check=meta, base_only=a.base_only, cmd_vel_topic=cmd_topic, odom_topic=odom_topic,
+                     odom_unfiltered_topic=a.odom_unfiltered_topic)
         if not ok and not a.dry_run:
             raise SystemExit(f"AD-30: arms not in park ({wj} off by {err:.4f} rad); base motion refused (run t4 to park first)")
         speed = common.clamp_abs(a.speed, common.BASE_MAX_LINEAR_MPS, "base linear.x m/s", s.caps)
         dur = a.distance / abs(speed)
         io.spin(1.0)
-        for name, sign in (("forward", 1.0), ("back", -1.0)):
+        for name, sign in legs_plan(a.legs):
             gt0 = common.gz_pose() if a.target == "sim" and not a.dry_run else None
             o0 = io.odom_rows[-1] if io.odom_rows else None
             t = io.drive(pub, cmd_topic, sign * speed, 0.0, dur, f"base {name} {a.distance:.2f} m at {speed:.2f} m/s")
@@ -68,7 +85,7 @@ def main(argv=None):
                 metrics += leg_metrics(name, gt0, gt1, commanded, o0, o1)
         common.write_csv(s.path("t2_base_straight.csv"), ["leg", "linear_x_mps", "planned_s", "t_start_s", "t_end_s", "commanded_m",
                          "gt0_x", "gt0_y", "gt0_yaw", "gt1_x", "gt1_y", "gt1_yaw", "odom0_x", "odom0_y", "odom0_yaw", "odom1_x", "odom1_y", "odom1_yaw"], legs)
-        io.dump_odom(s.path("odom.csv"))
+        io.dump_odom(s.path("odom.csv"), s.path("odom_unfiltered.csv"))
         common.write_metrics(s, metrics)
     finally:
         guard.stop()

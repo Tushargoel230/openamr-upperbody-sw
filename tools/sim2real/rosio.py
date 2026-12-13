@@ -2,6 +2,7 @@
 """ROS side of the sim-to-real scripts: one node, recorders, and senders that respect --dry-run and the stop guard.
 Every sender goes through Session.log_sent first; with --dry-run that is all it does."""
 import math
+import re
 import time
 
 import rclpy
@@ -29,6 +30,7 @@ class Io:
         self.js_rows, self.js_last, self.js_names = [], {}, None
         self.node.create_subscription(JointState, "/joint_states", self._js, 200)
         self.odom_rows = []
+        self.odom_unfiltered_rows = []
         self.urdf = None
         qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
         self.node.create_subscription(String, "/robot_description", lambda m: setattr(self, "urdf", m.data), qos)
@@ -70,10 +72,14 @@ class Io:
         self.js_last.update({k: v for k, v in d.items()})
         self.js_rows.append((t, d))
 
-    def record_odom(self, topic):
+    def record_odom(self, topic, unfiltered=False):
+        """Record nav_msgs/Odometry. `/odom` is the EKF output on the robot, `/odom/unfiltered` the wheel odometry (platform-sw review of
+        #103, point 1): record both; neither is the reference."""
+        rows = self.odom_unfiltered_rows if unfiltered else self.odom_rows
+
         def cb(m):
             p, o = m.pose.pose.position, m.pose.pose.orientation
-            self.odom_rows.append((m.header.stamp.sec + m.header.stamp.nanosec * 1e-9, p.x, p.y, common.yaw_from_quat(o.x, o.y, o.z, o.w)))
+            rows.append((m.header.stamp.sec + m.header.stamp.nanosec * 1e-9, p.x, p.y, common.yaw_from_quat(o.x, o.y, o.z, o.w)))
         self.node.create_subscription(Odometry, topic, cb, 50)
 
     def wait_for_joint_states(self, names, wall_s=60.0):
@@ -96,8 +102,10 @@ class Io:
         rows = [[t] + [v for n in names for v in d.get(n, (math.nan,) * 3)] for t, d in self.js_rows if any(n in d for n in names)]
         common.write_csv(path, hdr, rows)
 
-    def dump_odom(self, path):
+    def dump_odom(self, path, unfiltered_path=None):
         common.write_csv(path, ["stamp_s", "x_m", "y_m", "yaw_rad"], self.odom_rows)
+        if unfiltered_path and self.odom_unfiltered_rows:
+            common.write_csv(unfiltered_path, ["stamp_s", "x_m", "y_m", "yaw_rad"], self.odom_unfiltered_rows)
 
     # ---- senders
     def follow_joint_trajectory(self, action, joint_names, points, what, result_wall_s=120.0):
@@ -212,6 +220,29 @@ def park_check(io, tol=0.05):
             if e > worst:
                 worst, wj = e, n
     return worst <= tol, wj, worst
+
+
+ARM_JOINT_NAME = re.compile(r"^openarm_(left|right)_joint[1-7]$")
+
+
+def base_preflight(io, base_only, listen_s=5.0, wait_s=60.0):
+    """AD-30 precondition for the base tests. Returns (meta, ok, worst_joint, error_rad).
+
+    Default: both arms must be in park (park_check). With base_only (a unit without arms): no park check, but the unit must show no arm
+    joint on /joint_states during `listen_s`; if one appears, this is an arm unit and the park check is required, so SystemExit.
+    """
+    if base_only:
+        io.spin(listen_s)
+        seen = sorted(n for n in io.js_last if ARM_JOINT_NAME.match(n))
+        if seen:
+            raise SystemExit(f"--base-only given, but /joint_states has arm joints ({', '.join(seen[:3])}...): this unit has arms. "
+                             "Run without --base-only so the AD-30 park check applies.")
+        meta = {"ok": None, "skipped": "base-only: no arm joint on /joint_states", "listened_s": listen_s,
+                "joint_states_messages": len(io.js_rows)}
+        return meta, True, None, None
+    io.wait_for_joint_states(arm_joints("left") + arm_joints("right"), wait_s)
+    ok, wj, err = park_check(io)
+    return {"ok": ok, "worst_joint": wj, "error_rad": err}, ok, wj, err
 
 
 PARK = [0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0]          # SRDF openamrobot.srdf group_state park (left_arm / right_arm)

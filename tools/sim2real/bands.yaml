@@ -32,7 +32,7 @@ bands:
     unit: m
     why: "Rear minus front edge height of the adapter plate with both arms in park: a tilt the rigid model cannot show."
   - test: T2
-    metric: '(forward|back)_sim_over_commanded'
+    metric: '(forward_1|forward_2)_sim_over_commanded'
     bench_metric: 'T2_bench_\1_real_over_commanded'
     judge: bench
     lo: 0.95
@@ -40,7 +40,7 @@ bands:
     unit: "1"
     why: "Distance by tape over commanded distance, 5 % either way."
   - test: T2
-    metric: 'T2_bench_(forward|back)_lateral_m'
+    metric: 'T2_bench_(forward_1|forward_2)_lateral_m'
     judge: bench
     lo: -0.05
     hi: 0.05

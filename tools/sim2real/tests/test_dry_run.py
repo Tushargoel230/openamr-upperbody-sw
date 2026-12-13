@@ -82,3 +82,39 @@ def test_dry_run_sends_nothing(tmp_path, monkeypatch, target):
     # the caps still apply to what would have been sent
     assert s.sent[0]["payload"]["linear_x"] == 0.2 and s.sent[1]["payload"]["max_effort"] == 5.0
     assert (tmp_path / s.dir.split("/")[-1] / "sent.jsonl").exists()
+
+
+# ---- base_preflight: the park check, and its base-only replacement for a unit without arms ----
+class _Io:
+    def __init__(self, names):
+        self.js_last = {n: (0.0, 0.0, 0.0) for n in names}
+        self.js_rows = [(0.0, {})]
+        self.spun = 0.0
+
+    def spin(self, s):
+        self.spun += s
+
+    def wait_for_joint_states(self, names, wall_s=60.0):
+        return all(n in self.js_last for n in names)
+
+
+def test_base_only_runs_when_there_is_no_arm_joint_and_says_so(monkeypatch):
+    _stub_modules(monkeypatch)
+    import rosio
+    io = _Io(["wheel_left_joint", "lift_joint"])
+    meta, ok, wj, err = rosio.base_preflight(io, base_only=True, listen_s=1.0)
+    assert ok and meta["ok"] is None and "base-only" in meta["skipped"] and io.spun == 1.0
+
+
+def test_base_only_refuses_a_unit_that_shows_an_arm_joint(monkeypatch):
+    _stub_modules(monkeypatch)
+    import rosio
+    with pytest.raises(SystemExit, match="this unit has arms"):
+        rosio.base_preflight(_Io(["wheel_left_joint", "openarm_left_joint3"]), base_only=True, listen_s=0.0)
+
+
+def test_without_base_only_missing_arm_joints_fail_the_park_check(monkeypatch):
+    _stub_modules(monkeypatch)
+    import rosio
+    meta, ok, wj, err = rosio.base_preflight(_Io(["wheel_left_joint"]), base_only=False, wait_s=0.0)
+    assert not ok and meta["ok"] is False and wj == "openarm_left_joint1"

@@ -43,6 +43,13 @@ SIM_CMD_VEL = "/cmd_vel"   # platform-sw ros2/src/openamrobot_gazebo/config/gz_b
 SIM_ODOM = "/odom"         # same file, GZ_TO_ROS from the DiffDrive plugin. Odometry is recorded, never the reference.
 GZ_MODEL = "openamrobot"
 
+# Robot base input (review of #103 by the platform-sw code owners, 11 Dec 2026, point 1; PROPOSED, the bench confirms it): on the robot
+# `/cmd_vel` is the LAST topic of the platform stack, after the stop gate, the velocity smoother and the collision monitor; a script that
+# publishes there goes around all three. The input for a manual or test command is `cmd_vel_joy`, the manual input of twist_mux
+# (priority 100, timeout 0.25 s, openamrobot_nav2/config/twist_mux.yaml). So `--target robot` refuses a topic named cmd_vel.
+ROBOT_PROPOSED_BASE_INPUT = "cmd_vel_joy"
+ROBOT_REFUSED_BASE_TOPIC = "cmd_vel"
+
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
 
@@ -116,7 +123,30 @@ def parse(p, argv=None):
             missing.append("--operator")
         if missing:
             p.error("--target robot needs " + ", ".join(missing))
+        refused = refused_robot_base_topic(getattr(a, "cmd_vel_topic", None))
+        if refused:
+            p.error(refused)
+    if hasattr(a, "base_only") and a.base_only and a.target == "sim":
+        p.error("--base-only is for a unit without arms; the simulated robot has arms, so the AD-30 park check always applies in sim")
     return a
+
+
+def refused_robot_base_topic(topic):
+    """The message when `topic` is the final /cmd_vel (any namespace) of the platform stack, else None. Used with --target robot only."""
+    if not topic:
+        return None
+    if topic.strip().rstrip("/").split("/")[-1] == ROBOT_REFUSED_BASE_TOPIC:
+        return (f"--cmd-vel-topic {topic}: refused with --target robot. On the robot /cmd_vel is the last topic, after the stop gate, the "
+                f"velocity smoother and the collision monitor. Use the manual input of twist_mux (proposed: {ROBOT_PROPOSED_BASE_INPUT}; "
+                "the bench confirms the name).")
+    return None
+
+
+def add_base_only(p):
+    """--base-only for T2 and T3: a unit without arms (the Release 1 base). The park check is replaced by a check that no arm joint exists."""
+    p.add_argument("--base-only", action="store_true",
+                   help="the unit has no arms (Release 1 base only): skip the AD-30 park check, but refuse to run if /joint_states "
+                        "shows any arm joint. Not allowed with --target sim.")
 
 
 # ---------------------------------------------------------------------------------------------------------------- session

@@ -26,14 +26,14 @@ def manual(d, t2_along=1.0, t5_mm=139.0):
         src = os.path.join(HERE, "..", "templates", f"{name}_manual.csv")
         open(os.path.join(d, f"{name}_manual.csv"), "w").write(open(src).read())
     with open(os.path.join(d, "t2_base_straight_manual.csv"), "w") as f:
-        f.write(f"leg,commanded_m,tape_along_m,tape_lateral_m,odom_m,instrument,notes\nforward,1.0,{t2_along},0.01,1.3,tape,\n")
+        f.write(f"leg,commanded_m,tape_along_m,tape_lateral_m,odom_m,instrument,notes\nforward_1,1.0,{t2_along},0.01,1.3,tape,\n")
     with open(os.path.join(d, "t5_gripper_manual.csv"), "w") as f:
         f.write(f"side,state,command_raw,caliper_jaw_mm,sign_observed,settle_observed_s,instrument,notes\nleft,open,0.7854,{t5_mm},,,,\n")
     return d
 
 
 BANDS = {"lift_speed_mps": 0.018, "bands": [
-    {"test": "T2", "metric": "(forward|back)_sim_over_commanded", "bench_metric": r"T2_bench_\1_real_over_commanded", "judge": "bench", "lo": 0.95, "hi": 1.05},
+    {"test": "T2", "metric": "(forward_1|forward_2)_sim_over_commanded", "bench_metric": r"T2_bench_\1_real_over_commanded", "judge": "bench", "lo": 0.95, "hi": 1.05},
     {"test": "T4", "metric": r"openarm_left_joint\d_park_rms_rad", "judge": "robot", "lo": 0.0, "hi": 0.01},
     {"test": "T5", "metric": "(left)_(open)_model_jaw_gap_m", "bench_metric": r"T5_bench_\1_\2_jaw_gap_m", "judge": "delta", "lo": -0.005, "hi": 0.005}]}
 
@@ -41,7 +41,7 @@ BANDS = {"lift_speed_mps": 0.018, "bands": [
 def run(tmp_path, robot_rms, t2_along, t5_mm, drop=None):
     bands = tmp_path / "bands.yaml"
     bands.write_text(yaml.safe_dump(BANDS))
-    sim = session(str(tmp_path / "sim"), [("forward_sim_over_commanded", 0.99), ("left_open_model_jaw_gap_m", 0.139), ("openarm_left_joint1_park_rms_rad", 0.001)])
+    sim = session(str(tmp_path / "sim"), [("forward_1_sim_over_commanded", 0.99), ("left_open_model_jaw_gap_m", 0.139), ("openarm_left_joint1_park_rms_rad", 0.001)])
     rob = session(str(tmp_path / "robot"), [("openarm_left_joint1_park_rms_rad", robot_rms)])
     man = manual(str(tmp_path / "manual"), t2_along, t5_mm)
     if drop:
@@ -62,7 +62,7 @@ def test_one_outside_fails(tmp_path):
     rc, text = run(tmp_path, 0.004, 0.80, 140.0)
     assert rc == 1
     assert "1 FAIL" in text
-    assert "| T2 | `forward_sim_over_commanded` | 0.99 |  | 0.8 |" in text
+    assert "| T2 | `forward_1_sim_over_commanded` | 0.99 |  | 0.8 |" in text
 
 
 def test_delta_band_fails_on_the_difference_not_the_value(tmp_path):

@@ -3,6 +3,8 @@
 Status: **Proposed** (20 Nov 2026). Nothing here is accepted until the owners named in "Report" accept it. Scripts: [tools/sim2real/](../tools/sim2real/README.md).
 Bench window: the power-on of 30 Nov to 4 Dec 2026.
 
+**One plan for the bench.** The session plan for the bench day is [openAMRobot/openamrobot-ui#94](https://github.com/openAMRobot/openamrobot-ui/pull/94) (`docs/bench/bench-session-plan.md`). It controls the bench procedure, the scope and who may run what; this protocol's scripts are the tool for the base tests. T2 and T3 below are the base-only tests of the Release 1 unit (no lift, no arms) and are cross-referenced to #94 in "T2 and T3 against the bench session plan". Where the two disagree on the bench procedure, #94 and the bench pack it names win; the scripts and the bands are this document's.
+
 ## 1. Purpose and evidence class
 
 The protocol compares one simulation reference with one bench measurement for five motions: lift, base straight, base rotation, arm tracking and gripper.
@@ -19,6 +21,7 @@ In this order, before the first motion of the day:
 1. **Hardwired E-stop tested first.** Press it, check that the arms, base and lift drop power, then release and reset. The scripts never touch the stop chain. This functional check does not replace the E-01 chain (platform-fw #20: "the hardwired E-01 safety chain stays independent of it").
 2. **One operator at the stop, area clear.** One named operator holds the E-stop for the whole run (`--operator` is required with `--target robot`). Nobody inside the reach of the arms, or in the path of the base, during a motion.
 3. **Arms in park before any lift or base motion (AD-30: base and arm never move together).** `t1_lift.py`, `t2_base_straight.py` and `t3_base_rotate.py` read `/joint_states` and refuse to start unless every arm joint is within 0.05 rad of SRDF `park` (`ros2/src/openamrobot_upperbody_moveit/config/openamrobot.srdf:156-190`: all zero, joint 4 at 0.1). For AD-30 in this repository, see `ros2/src/openamrobot_upperbody_bringup/launch/view.launch.py:23` and `ros2/src/openamrobot_upperbody_moveit/README.md:35`. `park` is a placeholder pose (`openamrobot.srdf:151-155`).
+   - **A base without arms (the Release 1 unit).** It has no arm joints, so there is nothing to park. `t2_base_straight.py` and `t3_base_rotate.py` take `--base-only`: the park check is skipped, and instead the script listens to `/joint_states` for 5 s and **refuses to run if any arm joint (`openarm_{left,right}_joint1..7`) appears**. The session records `park_check: skipped: base-only` with the number of `/joint_states` messages heard. `--base-only` is refused with `--target sim` (the model has arms), and it is never inferred: an arm unit whose arm driver is down must not pass for a base-only unit. T1 needs the lift and the arms, so it is not a base-only test.
 4. **Lift only through the authoritative controller interlock.** The real profile has no lift interface: "real nothing: no command interface, no state interface. The lift node firmware owns the lift (CTL-017)" (`ros2/src/openamrobot_upperbody_description/urdf/ros2_control.xacro:21-22`; `ros2/src/openamrobot_upperbody_control/config/arm_controllers.yaml:32-35`). The interlock (base stopped and both arms in a safe pose, enforced by the base controller firmware) is platform-fw #20, open, owner `Evans-Kwashie`. **`t1_lift.py --target robot` sends nothing.** The operator moves the lift through that controller and presses Enter at the start and end of each move. If #20 is not implemented on the bench robot, T1 on the robot is NOT RUN.
 5. **Speed caps** (`tools/sim2real/common.py`, constants; a request above a cap is clamped down and the clamp is written to `session.yaml`):
 
@@ -46,8 +49,8 @@ Each name is read from this repository at `a3a93c6` unless marked otherwise. A n
 | gripper controllers | `/left_gripper_controller/gripper_cmd`, `/right_gripper_controller/gripper_cmd` (GripperCommand), joint `openarm_<side>_finger_joint1` | same names | `arm_controllers.yaml:50-54, 91-97` |
 | arm driver (real) | n/a | upstream `openarm_hardware/OpenArmHW` (CAN-FD), `ee_type="pinch_gripper"` | `ros2_control.xacro:9, 62-77` |
 | lift | `/lift_controller/follow_joint_trajectory`, `lift_joint` 0 / 0.175 / 0.350 m | **none in this repository**; command through the authoritative lift controller, state topic TO BE CONFIRMED ON THE BENCH (owner: `Evans-Kwashie`, platform-fw #20) | `ros2_control.xacro:17-22, 140-141`; `openamrobot.srdf:135-143` |
-| base velocity | `/cmd_vel` (platform-sw gz bridge) | TO BE CONFIRMED ON THE BENCH (owner: platform-sw code owners `skunal3318`, `panthera-momagdii`). platform-sw's real-robot doc names `/cmd_vel` on the micro-ROS agent | platform-sw `ros2/src/openamrobot_gazebo/config/gz_bridge.yaml:30-34`; platform-sw `docs/real_robot/00_overview.md:70` @8e7a454 |
-| base odometry (recorded only) | `/odom` (DiffDrive) | TO BE CONFIRMED ON THE BENCH (same owners). platform-sw's doc names `/odom/unfiltered` (agent) and `/odom` (EKF) | `gz_bridge.yaml:16-20`; `00_overview.md:70, 73` |
+| base velocity | `/cmd_vel` (platform-sw gz bridge, straight into DiffDrive) | **`cmd_vel_joy`**, the manual input of `twist_mux` (priority 100, timeout 0.25 s, `openamrobot_nav2/config/twist_mux.yaml`); the chain is `twist_mux`, stop gate, velocity smoother, collision monitor, `/cmd_vel`. **The scripts refuse a topic named `cmd_vel` with `--target robot`**: on the robot `/cmd_vel` is the last topic, and a script that publishes there goes around the stop gate, the smoother and the collision monitor. `cmd_vel_joy` is the platform-sw code owners' proposed value (review of 11 Dec 2026, point 1); **the bench confirms it** (owner: platform-sw code owners `skunal3318`, `panthera-momagdii`) | platform-sw `ros2/src/openamrobot_gazebo/config/gz_bridge.yaml:30-34`; review of #103, 11 Dec 2026, point 1; platform-sw `docs/real_robot/00_overview.md:70` @8e7a454 |
+| base odometry (recorded only) | `/odom` (DiffDrive) | **record both:** `/odom` is the EKF output and `/odom/unfiltered` is the wheel odometry (`--odom-topic`, `--odom-unfiltered-topic`, both required with `--target robot`; written to `odom.csv` and `odom_unfiltered.csv`). Neither is a reference | `gz_bridge.yaml:16-20`; `00_overview.md:70, 73`; review of #103, point 1 |
 | joint states | `/joint_states` (joint_state_broadcaster) | `/joint_states`; arm effort is the motor torque, gripper velocity and effort are reported as **0** by the pinned driver | openarm_ros2 `4e837e1` `openarm_hardware/src/openarm_simple_hardware.cpp:263-264, 277-278` |
 
 ## 4. Tests
@@ -70,14 +73,20 @@ Every pass band below is **Proposed (owner to accept)**. They live in `tools/sim
 
 ### T2 base straight
 
-- **Commanded:** 1.0 m forward, pause, 1.0 m back, at 0.2 m/s (Twist for distance / speed s of the node clock, then zero), both arms in park.
+- **Commanded:** two legs of 1.0 m **forward** at 0.2 m/s with a pause between them (Twist for distance / speed s of the node clock, then zero), both arms in park or `--base-only`. **Forward only.** Through the robot's gated path reverse is clamped to zero in the velocity smoother (D-19, `min_velocity: [0.0, 0.0, -0.5]`), (platform-sw code owners' review of #103, point 2) and the bench report of 10 Dec saw exactly that, so a "1.0 m back" leg does not move; it is not part of T2. The reverse clamp is #94's B3. On the robot the Twist goes to the manual input of `twist_mux` (section 3), never to `/cmd_vel`.
 - **Measured on the bench:**
   - floor marks under the **front face centre of `base_link`'s collision box** before and after each leg. The box is 0.780 × 0.580 × 0.240 m and centred on `base_link`, so the face centre is x +0.390 m, y 0 (expanded URDF at `a3a93c6`). The model has no bumper frame.
   - the distance between the marks along the start heading, by tape;
   - lateral drift, perpendicular to the start heading;
-  - odometry, recorded only.
-- **Metrics:** real / commanded and sim / commanded distance; lateral drift; odometry / ground truth (sim) and odometry / tape (bench).
+  - odometry, recorded only: `/odom` (EKF) and `/odom/unfiltered` (wheels).
+- **Metrics:** real / commanded and sim / commanded distance, per leg (`forward_1`, `forward_2`); lateral drift; odometry / ground truth (sim) and odometry / tape (bench), for each odometry topic.
 - **Proposed bands:** real / commanded 0.95 to 1.05; lateral drift ±0.05 m over 1 m.
+- **Profiles (kept in separate rows; the track is not changed).**
+
+  | profile | track | wheel radius | use in T2 |
+  |---|---|---|---|
+  | lab robot (Gate A unit) | **0.46 m** (DRIVE-TRACK, measured 19 June 2026) | not used by T2 | bench comparison for the lab robot |
+  | OpenAMRobot 2.0 model | 0.400 m, the model placeholder, **unchanged** (STEP 0.4012 m is not confirmed, #96) | **nominal 0.100 m** (diameter 200 mm; platform lead's decision of 12 Dec 2026; final centres, track and rolling radius follow from the ZLTECH parts) | simulation reference. At 0.2 m/s the nominal radius gives a wheel rate of 0.2 / 0.100 = 2.0 rad/s, the figure to expect for a wheels-off run |
 
 ### T3 base rotation
 
@@ -90,6 +99,28 @@ Every pass band below is **Proposed (owner to accept)**. They live in `tools/sim
   This is signed, counter-clockwise positive. For the 180° turn a result near −π is read as +π. The formula is `common.floor_turn_angle` and `compare.floor_turn_angle`, and it is tested.
 - **Metrics:** turn ratio, real / commanded and sim / commanded; odometry / ground truth. Compare with #75's DART finding that, with the arms in park, every spin turns 4.0 to 4.1 % less than r(ωR − ωL)/track (#75, "Base yaw", on #75's branch).
 - **Proposed band:** turn ratio 0.95 to 1.05. A 4 % deficit sits inside this band, so the band alone cannot say whether the real base shares it: read the bench value next to the sim value.
+- **Base only and topics.** As T2: `--base-only` on a unit without arms; on the robot the Twist goes to the manual input of `twist_mux`, never to `/cmd_vel`; `/odom` and `/odom/unfiltered` are both recorded.
+- **Profiles (separate rows; the track is not changed).** The turn depends on the track and on the wheel radius, so a comparison names its profile:
+
+  | profile | track | wheel radius | use in T3 |
+  |---|---|---|---|
+  | lab robot (Gate A unit) | **0.46 m** (DRIVE-TRACK) | not used by T3 | bench comparison for the lab robot |
+  | OpenAMRobot 2.0 model | 0.400 m, the model placeholder, **unchanged** (#96) | **nominal 0.100 m** (12 Dec 2026) | simulation reference. At 0.5 rad/s and track 0.400 m a wheel runs at 0.5 × 0.400 / 2 = 0.100 m/s, so 1.0 rad/s at radius 0.100 m |
+
+### T2 and T3 against the bench session plan (openamrobot-ui#94)
+
+#94 keeps its own numbering (A, S, B, C, N). This table gives, for each of T2 and T3, what is commanded, what is measured and the pass condition, and the #94 test it lines up with. Scope is #94's: moving the base **on the floor is L5 only and NOT RUN until an L5 approval exists**; wheels off the ground is the L3 scope (B1 to B3). The Digital Twin runs (the "sim" target) are the twin rows of #94 and are never entered as hardware results.
+
+| test | what is commanded | what is measured | pass condition | #94 |
+|---|---|---|---|---|
+| T2 straight, floor | two forward legs of 1.0 m at 0.2 m/s, to `cmd_vel_joy`, arms in park or `--base-only` | tape between floor marks at the front face centre of `base_link` (distance along the heading, lateral drift); `/odom` and `/odom/unfiltered` recorded | real / commanded 0.95 to 1.05 per leg; lateral drift ±0.05 m over 1 m (Proposed bands) | N4 (2.0 m against a tape, "no pass mark yet" there; the bands here are Proposed); L5 |
+| T2 straight, twin | the same Twist to `/cmd_vel` in Gazebo | `gz model -m openamrobot -p` before and after each leg | same bands, sim / commanded | S-group twin rows, kept apart from hardware rows |
+| T2 reverse | not part of T2 | `/cmd_vel` and `/cmd_vel_smoothed` while reverse is commanded | nothing moves on the robot (D-19); the twin's reverse leg is a separate row | B3 (wheels off, L3) |
+| T3 rotation, floor | +90° then +180° in place at 0.5 rad/s, to `cmd_vel_joy` | floor marks under the two front corners A and B, angle by `floor_turn_angle`; `/odom` and `/odom/unfiltered` recorded | turn ratio real / commanded 0.95 to 1.05 (Proposed band) | N3 (in-place turn, two `acc_lim_theta` values) and N4 (turn over a floor mark); L5 |
+| T3 rotation, twin | the same Twist to `/cmd_vel` in Gazebo | Gazebo yaw before and after each turn | same band, sim / commanded | twin rows |
+| Left and right response, wheels off | #94's B2 commands | #94's B2 observables | #94's B2 | B2 (L3); not a T2 or T3 run |
+
+Names, units and commands: distances in metres, angles in degrees as commanded and radians in the files, speeds in m/s and rad/s, the session directory per run as in section 5. The bench pack named in #94 controls the lifting, the stop and who holds it; nothing here overrides it.
 
 ### T4 arm tracking
 
@@ -172,7 +203,7 @@ Source:
 | T1 | Bullet-Featherstone (extra, not DART) | speed / 0.018 m/s, L1000→L1175, L1175→L1350, L1350→L1000 | 0.9776, 0.9779, 0.9877 |
 | T1 | Bullet-Featherstone | `lift_joint` at L1175 / L1350 / L1000 | 0.17500 / 0.35000 / 0.00000 m |
 | T1 | Bullet-Featherstone | plate top face from the floor (ground truth) at L1000 / L1175 / L1350 | 0.844 / 1.019 / 1.194 m |
-| T2 | DART | sim / commanded distance, forward / back (1.000 m commanded) | 0.7015 / 0.8960 |
+| T2 | DART | sim / commanded distance, forward / back (1.000 m commanded). Taken before T2 became forward only: the "back" leg is no longer part of T2, and the row is kept as measured | 0.7015 / 0.8960 |
 | T2 | DART | lateral drift, forward / back | −1.4e−5 / −8.5e−7 m |
 | T2 | DART | odometry / ground truth, forward / back | 1.342 / 1.000 |
 | T3 | DART | sim / commanded turn, 90° / 180° | 0.8365 / 0.8890 |

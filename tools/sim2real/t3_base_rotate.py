@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""T3 base rotation: +90 deg and +180 deg in place at 0.5 rad/s, both arms in park (AD-30). docs/sim_to_real_protocol.md, T3.
+"""T3 base rotation: +90 deg and +180 deg in place at 0.5 rad/s, both arms in park (AD-30), or --base-only on a unit without arms.
+docs/sim_to_real_protocol.md, T3. On the robot the topic is the manual input of twist_mux, never the final /cmd_vel; odometry /odom and
+/odom/unfiltered are both recorded.
 
 Commanded: a capped Twist (angular.z only) for angle / rate seconds of the node's clock, then zero. Recorded: odometry yaw (never the
 reference), and in sim the Gazebo ground-truth yaw before and after each turn. On the bench the reference is floor marks under the
@@ -12,8 +14,11 @@ import common
 
 
 def main(argv=None):
-    p = common.base_parser(__doc__, robot_required=[("--cmd-vel-topic", "geometry_msgs/Twist topic of the base."),
-                                                   ("--odom-topic", "nav_msgs/Odometry topic of the base (recorded, not a reference).")])
+    p = common.base_parser(__doc__, robot_required=[("--cmd-vel-topic", "geometry_msgs/Twist input of the base: the manual input of twist_mux (proposed: "
+                                                    f"{common.ROBOT_PROPOSED_BASE_INPUT}), never /cmd_vel."),
+                                                   ("--odom-topic", "nav_msgs/Odometry, the EKF output (/odom; recorded, not a reference)."),
+                                                   ("--odom-unfiltered-topic", "nav_msgs/Odometry, the wheel odometry (/odom/unfiltered; recorded, not a reference).")])
+    common.add_base_only(p)
     p.add_argument("--rate", type=float, default=0.5)
     p.add_argument("--angles-deg", default="90,180")
     p.add_argument("--pause-s", type=float, default=2.0)
@@ -25,12 +30,14 @@ def main(argv=None):
     cmd_topic = a.cmd_vel_topic or common.SIM_CMD_VEL
     odom_topic = a.odom_topic or common.SIM_ODOM
     io.record_odom(odom_topic)
+    if a.odom_unfiltered_topic:
+        io.record_odom(a.odom_unfiltered_topic, unfiltered=True)
     pub = io.twist_publisher(cmd_topic)
     metrics, turns = [], []
     try:
-        io.wait_for_joint_states(rosio.arm_joints("left") + rosio.arm_joints("right"), 60)
-        ok, wj, err = rosio.park_check(io)
-        s.write_meta(park_check={"ok": ok, "worst_joint": wj, "error_rad": err}, cmd_vel_topic=cmd_topic, odom_topic=odom_topic)
+        meta, ok, wj, err = rosio.base_preflight(io, a.base_only)
+        s.write_meta(park_check=meta, base_only=a.base_only, cmd_vel_topic=cmd_topic, odom_topic=odom_topic,
+                     odom_unfiltered_topic=a.odom_unfiltered_topic)
         if not ok and not a.dry_run:
             raise SystemExit(f"AD-30: arms not in park ({wj} off by {err:.4f} rad); base motion refused")
         rate = common.clamp_abs(a.rate, common.BASE_MAX_ANGULAR_RADPS, "base angular.z rad/s", s.caps)
@@ -59,7 +66,7 @@ def main(argv=None):
                 metrics.append(("T3", f"{tag}_gt_position_drift_m", math.hypot(gt1["xyz"][0] - gt0["xyz"][0], gt1["xyz"][1] - gt0["xyz"][1]), "m", "gz model -p"))
         common.write_csv(s.path("t3_base_rotate.csv"), ["angle_deg", "angular_z_radps", "planned_s", "t_start_s", "t_end_s", "commanded_rad",
                          "gt_yaw0", "gt_yaw1", "gt_turn_rad", "odom_turn_rad"], turns)
-        io.dump_odom(s.path("odom.csv"))
+        io.dump_odom(s.path("odom.csv"), s.path("odom_unfiltered.csv"))
         common.write_metrics(s, metrics)
     finally:
         guard.stop()
